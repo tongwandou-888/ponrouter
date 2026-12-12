@@ -54,41 +54,30 @@ cp "$ROOT"/packaging/openwrt/netmgmt-core/files/ponrouter.env "$OVERLAY/etc/ponr
 chmod +x "$OVERLAY/usr/lib/ponrouter/run.sh" "$OVERLAY/etc/init.d/netmgmt"
 ln -sf /etc/init.d/netmgmt "$OVERLAY/etc/rc.d/S96netmgmt" 2>/dev/null || true
 
-# ---- 2. go-acs ----
-log "下载 go-acs v${ACS_VER} (linux-amd64)…"
-ACS_URL="https://github.com/${ACS_REPO}/releases/download/v${ACS_VER}/acs-${ACS_VER}-linux-amd64.tar.gz"
-ACS_TMP="$WORK/acs.tar.gz"
-if curl -fSL --retry 3 --connect-timeout 20 -o "$ACS_TMP" "$ACS_URL"; then
-  tar -xzf "$ACS_TMP" -C "$WORK"
-  ACS_BIN="$(find "$WORK" -maxdepth 3 -type f -name 'acs' | head -1)"
-  if [ -n "$ACS_BIN" ]; then
-    install -Dm755 "$ACS_BIN" "$OVERLAY/usr/bin/acs"
-    log "go-acs 就位：$ACS_BIN"
-  else
-    warn "压缩包内未找到 acs 二进制，跳过 ACS（路由/OLT 功能不受影响）"
-  fi
-else
-  warn "go-acs 下载失败，跳过 ACS。可手动放 acs 到 overlay/usr/bin/acs 后重跑。"
-fi
-
-if [ -f "$OVERLAY/usr/bin/acs" ]; then
+# ---- 2. ACS（轻量 CWMP 服务，零第三方依赖） ----
+log "部署内嵌轻量 ACS 服务…"
+install -Dm755 "$ROOT/backend/acs_server.py" "$OVERLAY/usr/lib/ponrouter/acs_server.py"
 cat > "$OVERLAY/etc/init.d/acs" <<'EOS'
-#!/bin/sh /etc/rc.common
+#!/bin/sh /etc/rc/common
+# PON_Router 轻量 CWMP ACS（7547 CPE / 7557 NBI）
 START=95
+STOP=10
 USE_PROCD=1
 start_service() {
     mkdir -p /var/lib/acs
     procd_open_instance
-    procd_set_param command /usr/bin/acs -listen :7547 -web-listen :7557 -db /var/lib/acs/acs.db
+    procd_set_param command /usr/bin/python3 /usr/lib/ponrouter/acs_server.py
     procd_set_param respawn 3600 5 5
     procd_set_param stdout 1
     procd_set_param stderr 1
+    procd_set_param env PONR_ACS_DB=/var/lib/acs/acs.db \
+        PONR_ACS_CWMP_PORT=7547 PONR_ACS_PANEL_PORT=7557
     procd_close_instance
 }
 EOS
 chmod +x "$OVERLAY/etc/init.d/acs"
 ln -sf /etc/init.d/acs "$OVERLAY/etc/rc.d/S95acs" 2>/dev/null || true
-fi
+log "ACS 服务就位：acs_server.py + /etc/init.d/acs"
 
 # ---- 3. 首次启动初始化 ----
 cat > "$OVERLAY/etc/uci-defaults/99-ponrouter" <<'EOS'
