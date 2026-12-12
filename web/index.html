@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PON_Router 管理控制台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<!-- 登录页 -->
+<div id="login-view" class="login-wrap">
+  <div class="login-card">
+    <div class="brand"><span class="logo-dot"></span> PON_Router</div>
+    <div class="login-sub">光猫 TR069 · OLT/ONU 一体化管理</div>
+    <div class="field"><label>用户名</label><input id="login-user" value="admin" autocomplete="username"></div>
+    <div class="field"><label>密码</label><input id="login-pass" type="password" placeholder="请输入密码" autocomplete="current-password"></div>
+    <button id="login-btn" class="btn primary block">登 录</button>
+    <div id="login-msg" class="msg"></div>
+  </div>
+</div>
+
+<!-- 主界面 -->
+<div id="app-view" class="app hidden">
+  <aside class="sidebar">
+    <div class="brand small"><span class="logo-dot"></span> PON_Router</div>
+    <nav id="nav">
+      <a data-page="dashboard" class="active">仪表盘</a>
+      <a data-page="tr069">TR069 配置向导</a>
+      <a data-page="cpe">光猫管理</a>
+      <a data-page="adapters">CPE 适配库</a>
+      <a data-page="olt">OLT 管理</a>
+      <a data-page="system">系统与日志</a>
+    </nav>
+    <div class="sidebar-foot">
+      <span id="run-mode" class="badge">mock</span>
+      <a id="logout-btn">退出登录</a>
+    </div>
+  </aside>
+  <main class="content">
+    <header class="topbar">
+      <h1 id="page-title">仪表盘</h1>
+      <span id="user-badge" class="badge ghost">admin</span>
+    </header>
+    <section id="page-container"></section>
+  </main>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>
