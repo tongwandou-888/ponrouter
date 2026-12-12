@@ -12,11 +12,26 @@ import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
+import socketserver
 
 from . import config, db
 from .services import auth, netorch, acs, probe, olt
 
-WEB_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "web")
+_HERE = os.path.dirname(__file__)
+# 兼容两种布局：源码树 backend/app -> ../../web；镜像部署 /usr/lib/ponrouter/app -> ../web
+WEB_DIR = os.path.join(_HERE, "..", "web")
+if not os.path.isdir(WEB_DIR):
+    WEB_DIR = os.path.join(_HERE, "..", "..", "web")
+
+
+class SafeHTTPServer(ThreadingHTTPServer):
+    """绕过 HTTPServer.server_bind 内的 socket.getfqdn()。
+    精简 OpenWrt Python 缺少 encodings.idna，getfqdn 会抛 LookupError。"""
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host if host and host not in ("0.0.0.0", "::", "") else "localhost"
+        self.server_port = port
 
 
 def _j(obj, status=200):
@@ -334,7 +349,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     db.init_db()
-    srv = ThreadingHTTPServer((config.HOST, config.PORT), Handler)
+    srv = SafeHTTPServer((config.HOST, config.PORT), Handler)
     print(f"[PON_Router] listening on {config.HOST}:{config.PORT} mode={config.RUN_MODE}")
     srv.serve_forever()
 
