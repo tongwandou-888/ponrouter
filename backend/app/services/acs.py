@@ -10,6 +10,7 @@ ACS 本体是 go-acs 静态二进制，本模块负责：
 """
 import os
 import json
+import time
 import sqlite3
 import subprocess
 from . import httpc
@@ -31,17 +32,22 @@ MOCK_DEVICES = [
 ]
 
 
+def _port_open(port, host="127.0.0.1"):
+    import socket
+    s = socket.socket()
+    s.settimeout(1.0)
+    try:
+        return s.connect_ex((host, port)) == 0
+    finally:
+        s.close()
+
+
 def service_status():
     if config.RUN_MODE == "mock":
         return {"running": True, "cwmp_port": config.ACS_CWMP_PORT,
                 "panel_port": config.ACS_PANEL_PORT, "mode": "mock"}
-    # real: 检查进程/端口
-    running = False
-    try:
-        r = subprocess.run(["pidof", "acs"], capture_output=True, text=True, timeout=5)
-        running = r.returncode == 0 and r.stdout.strip() != ""
-    except Exception:
-        pass
+    # real: 以 CWMP 监听端口为准（ACS 为本机 python3 轻量服务）
+    running = _port_open(config.ACS_CWMP_PORT)
     return {"running": running, "cwmp_port": config.ACS_CWMP_PORT,
             "panel_port": config.ACS_PANEL_PORT, "mode": "real"}
 
@@ -65,29 +71,28 @@ def _nbi_base():
 
 
 def list_devices():
-    """拉取设备列表。优先 NBI，降级读 SQLite，最后 mock。"""
+    """拉取设备列表。同机部署：直接读 ACS SQLite（避免精简 Python 的 urllib/idna 问题）。"""
     if config.RUN_MODE == "mock":
         return MOCK_DEVICES
 
-    # 尝试 NBI
+    dbp = os.environ.get("PONR_ACS_DB", "/var/lib/acs/acs.db")
+    if os.path.exists(dbp):
+        try:
+            conn = sqlite3.connect(dbp)
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute("SELECT * FROM devices ORDER BY last_inform DESC").fetchall()
+            conn.close()
+            return [_normalize_sqlite(dict(x)) for x in rows]
+        except Exception:
+            pass
+
+    # 兜底：尝试 NBI（正常情况下同机 SQLite 已足够）
     try:
         status, data = httpc.get(f"{_nbi_base()}/devices", timeout=5)
         if status == 200 and isinstance(data, list):
             return [_normalize_nbi(d) for d in data]
     except Exception:
         pass
-
-    # 降级：读 go-acs SQLite
-    dbp = os.environ.get("PONR_ACS_DB", "/var/lib/acs/acs.db")
-    if os.path.exists(dbp):
-        try:
-            conn = sqlite3.connect(dbp)
-            conn.row_factory = sqlite3.Row
-            rows = conn.execute("SELECT * FROM devices").fetchall()
-            conn.close()
-            return [_normalize_sqlite(dict(x)) for x in rows]
-        except Exception:
-            pass
     return []
 
 
@@ -128,10 +133,16 @@ def _normalize_sqlite(d):
 def reboot(serial):
     if config.RUN_MODE == "mock":
         return {"ok": True, "detail": f"mock: 已向 {serial} 下发 Reboot"}
-    # go-acs NBI 下发任务（路径按版本容错）
+    # 同机部署：直接把 reboot 任务写入 ACS SQLite（轻量 ACS 的 NBI 也读这张表）
+    dbp = os.environ.get("PONR_ACS_DB", "/var/lib/acs/acs.db")
     try:
-        status, data = httpc.post(f"{_nbi_base()}/devices/{serial}/tasks",
-                                  {"name": "reboot"}, timeout=10)
-        return {"ok": status < 400, "detail": str(data)[:300]}
+        conn = sqlite3.connect(dbp)
+        row = conn.execute("SELECT tasks FROM devices WHERE serial=?", (serial,)).fetchone()
+        tasks = json.loads(row[0]) if row and row[0] else []
+        tasks.append({"name": "reboot", "at": int(time.time())})
+        conn.execute("UPDATE devices SET tasks=? WHERE serial=?", (json.dumps(tasks), serial))
+        conn.commit()
+        conn.close()
+        return {"ok": True, "detail": f"已向 {serial} 下发 Reboot 任务（待 CPE 下次 Inform 拉取）"}
     except Exception as e:
         return {"ok": False, "detail": str(e)}
