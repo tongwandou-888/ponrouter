@@ -1,0 +1,38 @@
+name: build-iso
+
+# 在 GitHub Actions 上一键构建 PON_Router ISO（免费，无需本地 Linux）
+# 触发：推送 tag、手动触发、或每周一次
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  schedule:
+    - cron: '0 3 * * 1'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            curl ca-certificates tar gzip xz-utils zstd make gawk unzip rsync bc file python3
+
+      - name: 构建 ISO
+        run: |
+          chmod +x build/build-iso.sh
+          ./build/build-iso.sh
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ponrouter-iso
+          path: |
+            build/out/*.iso
+            build/out/*.img.gz
+          if-no-files-found: warn
+          retention-days: 30
